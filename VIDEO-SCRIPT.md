@@ -80,8 +80,9 @@ hand it to, the app tells you so instead of guessing."
 ## 3:40–4:00 — Close (issue panel + summary)
 Show the Jira issue panel on KAN-1: the linked decision and its score,
 right where the work happens. (The panel appears after clicking the
-Decision Debt button in the issue ••• menu — it does not add itself; a site
-admin can also choose "Show for all work items".)
+Decision Debt button in "View app actions" — the grid icon beside the
+issue title, NOT the ••• menu, which only holds standard Jira actions — it
+does not add itself; a site admin can also choose "Show for all work items".)
 "Decision Debt: decisions rot — this finds the rotten ones first. Built for
 Codegeist 2026, Business Teams, Best Teamwork Graph Integration. Links in
 the description."
@@ -101,7 +102,8 @@ the description."
    at recording time — never narrate a suggestion that is not on screen);
    "Mark reviewed" → score 50.
 7. Issue panel on KAN-1 showing the linked decision + score (open it via
-   the Decision Debt button in the issue ••• menu).
+   the Decision Debt button in "View app actions", the grid icon beside the
+   issue title — NOT the ••• menu).
 8. End card: repo + install + video links (overlay, not a slide).
 
 ## Recording notes

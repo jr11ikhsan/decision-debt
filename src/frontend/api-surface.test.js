@@ -212,3 +212,106 @@ test('issuePanel has no issue-type restriction (finding 3 guard, 7 Des 2026)', (
     'jira:issuePanel must not restrict by issue type (no displayConditions.issueType): the panel button must stay available on every issue type',
   );
 });
+
+test('installed @forge/api exposes requestTeamworkGraph posting to /graphql/twg', () => {
+  // ROUND 4 ROOT CAUSE (7 Des 2026): v2.3.0 called the Teamwork Graph via
+  // api.asUser().requestGraph — but in @forge/api 4.3.0 that method posts to
+  // the STARGATE /graphql endpoint (out/api/fetch.js: requestGraph wraps
+  // __fetchProduct({provider:'user', remote:'stargate'})), whose Query type
+  // has NONE of the Teamwork Graph curated fields. Live proof: forge logs
+  // 2026-12-06T18:51:14Z — "Field 'confluencePageContributors' in type
+  // 'Query' is undefined", graphUsed=false (the atlassianUserInTeams call
+  // failed too; its error was masked). The documented backend call is
+  // api.asUser().requestTeamworkGraph(...) (official tutorial "Call the
+  // Teamwork Graph API", every backend example), which posts to
+  // /graphql/twg. requestTeamworkGraph exists in @forge/api >= 6 (verified:
+  // absent in 5.3.0, present in 6.4.3, asUser-only) — so the app needs
+  // @forge/api ^6.4.3. This test pins the installed package, not just the
+  // source: a future upgrade that drops the method (or the storage export
+  // the backend still uses) must fail loudly here instead of silently
+  // breaking "Suggest reviewer" again in production.
+  const pkg = JSON.parse(read('node_modules/@forge/api/package.json'));
+  const major = Number(String(pkg.version).split('.')[0]);
+  assert.ok(
+    major >= 6,
+    `@forge/api is ${pkg.version}; requestTeamworkGraph (the Teamwork Graph endpoint) only exists in @forge/api >= 6 (absent in 5.3.0, present in 6.4.3)`,
+  );
+  const dts = read('node_modules/@forge/api/out/index.d.ts');
+  assert.ok(
+    dts.includes('requestTeamworkGraph'),
+    'installed @forge/api must declare requestTeamworkGraph in its type definitions',
+  );
+  const fetchJs = read('node_modules/@forge/api/out/api/fetch.js');
+  assert.ok(
+    fetchJs.includes("'/graphql/twg'"),
+    'installed @forge/api must post requestTeamworkGraph to /graphql/twg (the Teamwork Graph endpoint, not Stargate /graphql)',
+  );
+  // The backend still imports { storage, startsWith } from '@forge/api'
+  // (src/index.js). Both were REMOVED in @forge/api 8.x (verified in the
+  // 8.5.1 tarball: no `storage` in out/index.d.ts) — upgrading to 8.x
+  // requires migrating storage to @forge/kvs first. Pin them here so an
+  // 8.x upgrade fails this test instead of breaking the deploy.
+  assert.ok(dts.includes('storage'), 'installed @forge/api must still export storage (removed in 8.x — migrate to @forge/kvs before upgrading)');
+  assert.ok(
+    dts.includes('startsWith'),
+    'installed @forge/api must still re-export startsWith from @forge/storage',
+  );
+});
+
+test('backend calls Teamwork Graph via requestTeamworkGraph, never Stargate requestGraph', () => {
+  // Source pin for the same root cause: the resolver must go through the
+  // graphRequestFn helper (which throws loudly when requestTeamworkGraph is
+  // absent) and no backend file may call `.requestGraph(` — the Stargate
+  // method. Comment lines are stripped first: the helper's own explanatory
+  // comment and error string mention requestGraph, and that is fine — only
+  // an actual call counts. (".requestGraph(" does not match
+  // ".requestTeamworkGraph(" — "requestTeamworkGraph" has no "requestGraph"
+  // substring — so the check is exact.)
+  for (const rel of ['src/index.js', 'src/lib/teamwork-graph.js']) {
+    const src = read(rel);
+    const code = src
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .split('\n')
+      .filter((l) => !l.trim().startsWith('//'))
+      .join('\n');
+    assert.ok(
+      !code.includes('.requestGraph('),
+      `${rel} must not call .requestGraph( — that posts to the Stargate schema, which has no Teamwork Graph curated fields (live error 2026-12-06T18:51:14Z)`,
+    );
+  }
+  assert.ok(
+    read('src/index.js').includes('graphRequestFn('),
+    'src/index.js (suggestReviewerFor) must call the graph through graphRequestFn, which throws loudly when requestTeamworkGraph is missing',
+  );
+  assert.ok(
+    read('src/lib/teamwork-graph.js').includes('requestTeamworkGraph'),
+    'src/lib/teamwork-graph.js must use requestTeamworkGraph',
+  );
+});
+
+test('"Last scored" renders date + time, never date-only (round 4)', () => {
+  // REGRESSION: the board rendered `d.lastScoredAt.slice(0, 10)` — date
+  // only — so the e2e's two same-day rescores (18:49:08Z and 18:50:51Z on
+  // 2026-12-06) both displayed "2026-12-06" and looked like nothing had
+  // happened, even though the rescore ran twice and the auto-refresh
+  // worked. The display must go through formatScoredAt (date + time in the
+  // user's timezone), on the board AND in the detail panel.
+  const src = read('src/frontend/index.jsx');
+  const code = src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('//'))
+    .join('\n');
+  assert.ok(
+    !code.includes('lastScoredAt.slice(0, 10)'),
+    'src/frontend/index.jsx must not render Last scored as date-only (slice(0, 10)) — same-day rescores become invisible',
+  );
+  assert.ok(
+    code.includes('formatScoredAt('),
+    'src/frontend/index.jsx must render Last scored through formatScoredAt (date + time)',
+  );
+  assert.ok(
+    code.includes('Last scored {formatScoredAt(selected.lastScoredAt)}'),
+    'the detail panel must also show Last scored with date + time',
+  );
+});

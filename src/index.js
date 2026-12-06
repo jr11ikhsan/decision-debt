@@ -1,10 +1,13 @@
 // Decision Debt — Forge backend.
 // Resolvers (UI), scheduled re-scoring trigger, and the Rovo action.
 // Scoring is deterministic rules (src/lib/scoring.js). No Forge LLM is used
-// anywhere. Teamwork Graph is queried HERE (api.asUser().requestGraph,
+// anywhere. Teamwork Graph is queried HERE (api.asUser().requestTeamworkGraph,
 // curated queries only — see src/lib/teamwork-graph.js); the trigger uses
 // Jira/Confluence REST asApp() only (safe design: a trigger has no user
-// principal, so no asUser()/graph calls there).
+// principal, so no asUser()/graph calls there). NOTE (round 4): NEVER use
+// api.asUser().requestGraph for Teamwork Graph — it posts to the Stargate
+// /graphql endpoint, whose Query type has no Teamwork Graph curated fields
+// (live error 2026-12-06T18:51:14Z).
 import Resolver from '@forge/resolver';
 import api, { storage, startsWith } from '@forge/api';
 import { scoreDecision, suggestReviewer, rankDecisions, explainNoSuggestion } from './lib/scoring';
@@ -12,6 +15,8 @@ import {
   QUERIES,
   nodesOf,
   runGraphQuery,
+  graphRequestFn,
+  summarizeGraphCalls,
   pageAri,
   userAri,
   buildReviewerCandidates,
@@ -212,7 +217,7 @@ resolver.define('rescoreDecision', async ({ payload }) => {
 
 /**
  * Compute + store a reviewer suggestion. Teamwork Graph is queried HERE
- * (backend, `api.asUser().requestGraph` — curated queries only) with the
+ * (backend, `api.asUser().requestTeamworkGraph` — curated queries only) with the
  * page/owner ARIs; the UI only passes pageId + cloudId. Candidates =
  * page contributors ∪ owner's team members ∪ assignees of the linked
  * issues (the last group comes from the REST baselines stored at track
@@ -222,9 +227,12 @@ resolver.define('rescoreDecision', async ({ payload }) => {
  * suggestion exists, otherwise 'graph-error' | 'no-candidates' |
  * 'only-owner' — the UI renders it as an honest explanation instead of a
  * bare "not computed yet". The console.log line below is the live proof
- * for the "0 candidates" diagnosis: it records the real node counts
- * returned by the graph queries (grep `forge logs` for
- * "suggestReviewerFor: page <id>").
+ * for the diagnosis: it records the real node counts returned by the graph
+ * queries AND each query's error separately (grep `forge logs` for
+ * "suggestReviewerFor: page <id>"). ROUND 4 FIX: v2.3.0 called
+ * requestGraph (Stargate endpoint — wrong schema, every query failed with
+ * FieldUndefined) and kept only the FIRST error, hiding the
+ * atlassianUserInTeams failure; both are fixed here.
  */
 resolver.define('suggestReviewerFor', async ({ payload }) => {
   const { pageId, cloudId } = payload || {};
@@ -233,47 +241,64 @@ resolver.define('suggestReviewerFor', async ({ payload }) => {
   if (!decision) throw new Error(`Decision not tracked for page ${pageId}`);
   const client = api.asUser();
   const graph = { contributors: [], teamMembers: [], assignedIssueHolders: [] };
-  let graphUsed = false;
-  let graphError = null;
+  // Per-query outcomes — each recorded separately. v2.3.0 kept only the
+  // first error (`graphError || teams.error`), which hid the fact that
+  // atlassianUserInTeams ALSO failed on the live run (graphUsed=false).
+  const outcomes = {
+    contributors: { status: 'skipped', count: 0, error: null },
+    teams: { status: 'skipped', count: 0, error: null },
+    members: { status: 'skipped', count: 0, error: null },
+  };
   if (cloudId) {
+    let requestGraph = null;
     try {
+      // Throws when the installed @forge/api has no requestTeamworkGraph
+      // (< 6): the graph cannot run at all. Record that as the error for
+      // every query (do NOT fall back to requestGraph — the wrong endpoint)
+      // and keep going with the REST-derived holders below.
+      requestGraph = graphRequestFn(client);
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      outcomes.contributors = { status: 'error', count: 0, error: msg };
+      outcomes.teams = { status: 'error', count: 0, error: msg };
+      outcomes.members = { status: 'error', count: 0, error: msg };
+    }
+    if (requestGraph) {
       const contrib = await runGraphQuery(
-        (q, v) => client.requestGraph(q, v),
+        requestGraph,
         QUERIES.pageContributors,
         { id: pageAri(cloudId, pageId), first: 25 },
       );
       if (contrib.ok) {
         graph.contributors = nodesOf(contrib.data, 'confluencePageContributors');
-        graphUsed = true;
+        outcomes.contributors = { status: 'ok', count: graph.contributors.length, error: null };
       } else {
-        graphError = graphError || contrib.error;
+        outcomes.contributors = { status: 'error', count: 0, error: contrib.error };
       }
       const teams = await runGraphQuery(
-        (q, v) => client.requestGraph(q, v),
+        requestGraph,
         QUERIES.userInTeams,
         { userId: userAri(decision.ownerAccountId), first: 25 },
       );
-      if (teams.ok) graphUsed = true;
-      else graphError = graphError || teams.error;
       const teamNodes = teams.ok ? nodesOf(teams.data, 'atlassianUserInTeams') : [];
+      if (teams.ok) {
+        outcomes.teams = { status: 'ok', count: teamNodes.length, error: null };
+      } else {
+        outcomes.teams = { status: 'error', count: 0, error: teams.error };
+      }
       if (teamNodes.length > 0) {
         const members = await runGraphQuery(
-          (q, v) => client.requestGraph(q, v),
+          requestGraph,
           QUERIES.teamMembers,
           { teamAri: teamNodes[0].id, first: 25 },
         );
         if (members.ok) {
           graph.teamMembers = nodesOf(members.data, 'atlassianTeamMembers');
-          graphUsed = true;
+          outcomes.members = { status: 'ok', count: graph.teamMembers.length, error: null };
         } else {
-          graphError = graphError || members.error;
+          outcomes.members = { status: 'error', count: 0, error: members.error };
         }
       }
-    } catch (err) {
-      // Graph unavailable (scope not granted / Preview hiccup): fall through
-      // to the REST-derived holders below; the suggestion still works.
-      graphError = graphError || String((err && err.message) || err);
-      console.log(`Teamwork Graph query failed for page ${pageId}: ${err.message}`);
     }
   }
   graph.assignedIssueHolders = (decision.linkedIssues || [])
@@ -289,16 +314,26 @@ resolver.define('suggestReviewerFor', async ({ payload }) => {
     ownerAccountId: decision.ownerAccountId,
   });
   const suggestion = suggestReviewer(candidates);
+  const { graphUsed, graphError, errorsFragment } = summarizeGraphCalls(outcomes);
   const reason = explainNoSuggestion({ candidates, graphError });
   const eligibleCount = candidates.filter((c) => !c.isOwner).length;
   console.log(
-    `suggestReviewerFor: page ${pageId} hasCloudId=${Boolean(cloudId)} contributors=${graph.contributors.length} teamMembers=${graph.teamMembers.length} assignedHolders=${graph.assignedIssueHolders.length} candidates=${candidates.length} eligible=${eligibleCount} graphUsed=${graphUsed} graphError=${graphError || 'none'} suggestion=${suggestion ? suggestion.displayName : 'none'} reason=${reason || 'none'}`,
+    `suggestReviewerFor: page ${pageId} hasCloudId=${Boolean(cloudId)} contributors=${graph.contributors.length} teamMembers=${graph.teamMembers.length} assignedHolders=${graph.assignedIssueHolders.length} candidates=${candidates.length} eligible=${eligibleCount} graphUsed=${graphUsed} graphError=${graphError || 'none'} ${errorsFragment} suggestion=${suggestion ? suggestion.displayName : 'none'} reason=${reason || 'none'}`,
   );
   const updated = {
     ...decision,
     suggestedReviewer: suggestion,
     suggestionReason: reason,
     suggestionGraphError: graphError,
+    suggestionGraphErrors: {
+      contributors: outcomes.contributors.error,
+      teams: outcomes.teams.error,
+      members: outcomes.members.error,
+    },
+    // Persisted (round 4): the detail view reads selected.graphUsed to
+    // qualify a suggestion ("from linked issues only"); before this the
+    // flag lived only in the invoke response and was lost on reload.
+    graphUsed,
     suggestionAttemptedAt: new Date().toISOString(),
   };
   await storage.set(keyFor(pageId), updated);

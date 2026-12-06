@@ -2,10 +2,13 @@
 // Three views by extension type: Jira global page (board), Jira issue panel
 // (decisions linked to this issue), Confluence macro (score for this page).
 // Context comes from `view.getContext()` (@forge/bridge 7.4.0).
-// Teamwork Graph is queried server-side (resolver, api.asUser().requestGraph);
-// this file never touches the graph. Rovo is optional: the agent is reachable
-// from Rovo Chat (see the hint in the detail view); there is no rovo.open()
-// in @forge/bridge, so the UI does not fake a button.
+// Teamwork Graph is queried server-side (resolver, api.asUser().requestTeamworkGraph);
+// this file never touches the graph. (Round 4: the resolver used to call
+// api.asUser().requestGraph — the Stargate endpoint, wrong schema — see
+// src/lib/teamwork-graph.js. The UI never called the graph directly.)
+// Rovo is optional: the agent is reachable from Rovo Chat (see the hint in
+// the detail view); there is no rovo.open() in @forge/bridge, so the UI
+// does not fake a button.
 // No Forge LLM is used anywhere.
 //
 // API-DRIFT WARNING (Dec 2026): this file MUST use the current @forge/react
@@ -64,6 +67,7 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke, view, router } from '@forge/bridge';
 import { syncSelectedAfterRefresh } from './selection.js';
+import { formatScoredAt } from './format.js';
 
 const BAND_APPEARANCE = { Fresh: 'success', Aging: 'inprogress', Stale: 'moved', Critical: 'removed' };
 
@@ -418,7 +422,7 @@ function App() {
                 ),
               },
               { key: 'owner', content: d.ownerDisplayName || d.ownerAccountId },
-              { key: 'scored', content: d.lastScoredAt ? d.lastScoredAt.slice(0, 10) : '—' },
+              { key: 'scored', content: d.lastScoredAt ? formatScoredAt(d.lastScoredAt) : '—' },
             ],
           }))}
         />
@@ -428,6 +432,7 @@ function App() {
         <Box>
           <Heading size="medium">{selected.title}</Heading>
           <Text>Score {String(selected.score)} · {selected.band} · decided {selected.decidedAt}</Text>
+          <Text>Last scored {formatScoredAt(selected.lastScoredAt)}</Text>
           <Text>Owner {selected.ownerDisplayName || selected.ownerAccountId}</Text>
           {(selected.signals || []).length > 0 ? (
             selected.signals.map((s, i) => <Text key={i}>+{s.points} — {s.detail}</Text>)
