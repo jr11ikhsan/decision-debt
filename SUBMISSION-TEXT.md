@@ -105,3 +105,21 @@ Target <5 minutes, YouTube PUBLIC. Script: VIDEO-SCRIPT.md.
 - GitHub (public): https://github.com/jr11ikhsan/decision-debt
 - Live demo / install: https://developer.atlassian.com/console/install/cec45a53-32da-4291-a9ea-2e98e85a051f?signature=AYABeH72IVf%2FI7bZU7yG9ccC4zcAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBu16Mrmu4Xw2VVTI6%2BPBO1wAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDOIMnjVMWv%2BjdJHr3wIBEIA7hKJHDDvMzxlFNmQFv4kK1YeJv%2BwMl2qGtA3M15k1%2B2CtDpASW%2BWhX%2FmcKvliAI%2FBCTHeLSW7uDsxIbsAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgES77eXZir22kXbxcYUC1LKAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQM8yh%2FQ4FQOh7kd9fHAgEQgDsSSet%2FhPFylGUghuHHW3J28AA0hZSWXE%2FsQhT3g8Cmo4zrFz8YNyVgPQVirkAYXF0ox5th7h99w8NOAwAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAU8HDT2ctJscMdpgqpMQ8nQAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAy6GU8onT1GIFOEYSYCARCAO1SGVLRNuZ5CNeoVoHI%2Bjnrn8S31mOPsvg1jLuHTpNLkPow3cwo4RDSHKnTjCB%2BE2Qd04ED%2FWlQFBRPNAgAAAAAMAAAQAAAAAAAAAAAAAAAAABQytq700pEjUNVvSqkuAbv%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADIDlNRkousIQ8%2FTtPq5ipf%2Fvi0M%2FIV%2F9%2FlXCUpAC7FXVSm%2FJx0djOACEEU6BBBnWcbcwV6wFfQn3as0936%2FchJqJ%2BY%3D&product=confluence&product=jira
 - Demo video: https://youtu.be/lbVYiSGV104
+
+## Additional info (Devpost) — jawaban resmi, dipakai 7 Des 2026
+
+- Submitter Type: Individual
+- Country of Residence: Indonesia
+- Province (Canada): N/A - I do not reside in Canada
+- Organization Name: N/A
+- Project start date: December 6, 2026
+- Developed before/after hackathon start (Oct 27, 2026): Project is new
+- Testing instructions: "Install the app on your own Jira + Confluence site from the installation link in this submission (Sharing with anyone, serves the latest production version, v2.6.0). Then open Jira, Apps, Decision Debt. To see scoring: track a Confluence decision page (label it 'decision'), link its Jira issues, set the owner and decision date — the score appears with every point explained. Change a linked issue (for example reopen it) and click 'Re-score all' to see the score move. No credentials are needed and none are provided: the app installs on your own Atlassian site. The demo video shows the same flow on our live developer site."
+- App ID (Developer Console): cec45a53-32da-4291-a9ea-2e98e85a051f (UUID yang sama dengan installation link; manifest UUID lama 30645ff8 tidak pernah didaftarkan)
+- Why this track: "I chose Apps for Business Teams because Decision Debt is a tool for the daily work of a business team: decisions are written in Confluence and executed in Jira, and the app tracks those decisions across both, scoring how stale each one is so the team reviews the riskiest first. Its users are any team that runs on Jira and Confluence."
+- Experience building with Forge: Medium (dropdown); bila teks bebas: "What worked well: Forge's module system (issue panel, global page, scheduled trigger, Rovo agent) and fast deploys. What I struggled with: @forge/react 12.6.0 drift (useForm lost setValue, TextField renamed) silently unmounting the app; Teamwork Graph's requestGraph posting to the wrong schema (Stargate) — fixed with requestTeamworkGraph, union inline fragments, field names (name not displayName) and [company]_[operation] operation names. Each fix proven by a regression test failing on old code first."
+- AI tools: "AI coding agents — Muse (Meta's AI agent, Muse Spark) built the app code, the tests and the demo video under my direction, with the official Atlassian Forge documentation and the Teamwork Graph schema for the platform specifics."
+- Skills developed: Significantly
+- Use Forge again: Very likely
+- Eligibility (3 pernyataan): dicentang — Indonesia eligible, usia dewasa, bukan karyawan Atlassian/Devpost (bekerja di iBox/Erajaya).
+- Terms & conditions (halaman Submit): dicentang.
