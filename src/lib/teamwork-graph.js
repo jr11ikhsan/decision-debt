@@ -40,36 +40,101 @@ export function userAri(accountId) {
   return `ari:cloud:identity::user/${accountId}`;
 }
 
-const USER_FIELDS = 'id displayName';
+// SCHEMA WARNING (round 5, 7 Des 2026) — the node on every curated-query
+// edge is a UNION, so fields MUST be selected through an inline fragment on
+// the concrete type. v2.4.0 selected `id displayName` directly on the node
+// and BOTH live queries failed with FieldUndefined against the *Response
+// union type (forge logs 2026-12-07 19:06:12Z, page 327681):
+//   Field 'id' in type 'ConfluencePageContributorsResponse' is undefined;
+//   Field 'displayName' in type 'ConfluencePageContributorsResponse' is
+//   undefined — and the same pair on 'AtlassianUserInTeamsResponse'.
+// The official curated-queries doc states it plainly
+// (developer.atlassian.com/platform/teamwork-graph/curated-queries/):
+// "The node on each edge is a union, so you select the concrete type with
+// an inline fragment. Most fields return a single member."
+// A SECOND defect hid behind the first: even inside a fragment, the v2.4.0
+// field names were wrong. The LIVE SDL for this exact site
+// (https://ichanjr4.atlassian.net/gateway/api/graphql/twg/schema, fetched
+// 2026-12-06 19:08 UTC — the docs themselves say "fetch the SDL... Do this
+// rather than relying on the table above if you need certainty") says:
+//   union ConfluencePageContributorsResponse = AtlassianUser
+//   union ConfluencePageOwnersResponse = AtlassianUser
+//   union AtlassianUserInTeamsResponse = AtlassianTeam
+//   union AtlassianTeamMembersResponse = AtlassianUser
+//   union AtlassianUserAssignedJiraWorkItemsResponse = JiraWorkItem
+//   type AtlassianUser implements Node & User {
+//     accountId: ID!  "Identifier for the Atlassian account user."
+//     email: String
+//     id: ID!  "Unique identifier for the Atlassian account user..."
+//     name: String  "Display name of the Atlassian account user."
+//   }
+//   → AtlassianUser has NO displayName field. It has `name` (+ `accountId`).
+//   type AtlassianTeam implements Node {
+//     description: String
+//     displayName: String  "Display name of the team"
+//     id: ID!  "Unique identifier for the team..."
+//     ...avatar/profile URLs, organizationId
+//   }
+//   → AtlassianTeam DOES have id + displayName (confirmed also by the
+//   official Atlassian-team object-type page, same fields). The teams query
+//   was fragment-only-fixable; the user queries were not.
+//   type JiraWorkItem implements Node & WorkItem {
+//     assignee, createdAt, description, dueAt, id: ID!, issueId,
+//     issueType, key: String ("Jira issue key (e.g., "PROJ-123")"),
+//     reporter, resolvedAt, startedAt, status: JiraWorkItemStatus,
+//     summary: String ("Brief title or summary of the Jira issue."),
+//     webUrl: URL
+//   }
+//   → JiraWorkItem has NO title field. It has `summary` (+ `key`).
+//   JiraWorkItemStatus has `name` ("Name of status. E.g. ... Done.").
+//   type Query field args (same SDL): confluencePageContributors(after,
+//   first, id: ID!), confluencePageOwners(after, first, id: ID!),
+//   atlassianUserInTeams(after, first, userId: ID!),
+//   atlassianTeamMembers(after, first, teamAri: ID!),
+//   atlassianUserAssignedJiraWorkItems(after, first, userId: ID!).
+//   `first` defaults to and may not exceed 25 on every field.
+// NO source had to be dropped: every response type gives a usable identity
+// (AtlassianUser: accountId + name; AtlassianTeam: id ARI + displayName;
+// JiraWorkItem: id + key + summary + status.name). The fix is fragments +
+// the real field names — nothing guessed, nothing removed.
+
+// Inline fragments on the concrete node type — REQUIRED, see the schema
+// warning above. Field names are exactly the ones the live SDL gives each
+// type: AtlassianUser → id + accountId + name (NO displayName);
+// AtlassianTeam → id + displayName; JiraWorkItem → id + key + summary +
+// status { name } (NO title).
+const USER_FRAGMENT = '... on AtlassianUser { id accountId name }';
+const TEAM_FRAGMENT = '... on AtlassianTeam { id displayName }';
+const WORK_ITEM_FRAGMENT = '... on JiraWorkItem { id key summary status { name } }';
 
 export const QUERIES = {
   pageContributors: `query PageContributors($id: ID!, $first: Int) {
     confluencePageContributors(id: $id, first: $first) {
-      edges { node { ${USER_FIELDS} } }
+      edges { node { ${USER_FRAGMENT} } }
       pageInfo { hasNextPage endCursor }
     }
   }`,
   pageOwners: `query PageOwners($id: ID!, $first: Int) {
     confluencePageOwners(id: $id, first: $first) {
-      edges { node { ${USER_FIELDS} } }
+      edges { node { ${USER_FRAGMENT} } }
       pageInfo { hasNextPage endCursor }
     }
   }`,
   userInTeams: `query UserInTeams($userId: ID!, $first: Int) {
     atlassianUserInTeams(userId: $userId, first: $first) {
-      edges { node { id displayName } }
+      edges { node { ${TEAM_FRAGMENT} } }
       pageInfo { hasNextPage endCursor }
     }
   }`,
   teamMembers: `query TeamMembers($teamAri: ID!, $first: Int) {
     atlassianTeamMembers(teamAri: $teamAri, first: $first) {
-      edges { node { ${USER_FIELDS} } }
+      edges { node { ${USER_FRAGMENT} } }
       pageInfo { hasNextPage endCursor }
     }
   }`,
   userAssignedWork: `query UserAssignedWork($userId: ID!, $first: Int) {
     atlassianUserAssignedJiraWorkItems(userId: $userId, first: $first) {
-      edges { node { id title status { name } } }
+      edges { node { ${WORK_ITEM_FRAGMENT} } }
       pageInfo { hasNextPage endCursor }
     }
   }`,
@@ -163,6 +228,30 @@ export async function runGraphQuery(requestFn, query, variables) {
 }
 
 /**
+ * Normalize one graph user node to the candidate identity shape
+ * { accountId, displayName, id }. The live SDL gives an AtlassianUser node
+ * as { id: ARI, accountId, name } — `accountId` is the canonical account
+ * ID ("Identifier for the Atlassian account user", ID!) and `name` is the
+ * display name, so both are preferred over parsing the ARI. The legacy
+ * REST-holder shape { id: ARI, displayName } still normalizes the same way
+ * (accountId stripped from the ARI, displayName kept). Returns null when
+ * no usable identity can be derived — such a node is dropped, never
+ * invented into a candidate.
+ */
+export function normalizeUserNode(node) {
+  if (!node) return null;
+  const accountId =
+    node.accountId ||
+    (node.id ? String(node.id).replace(/^ari:cloud:identity::user\//, '') : null);
+  if (!accountId) return null;
+  return {
+    accountId,
+    displayName: node.displayName || node.name || accountId,
+    id: node.id || null,
+  };
+}
+
+/**
  * Build reviewer candidates from graph results.
  * Each candidate: { accountId, displayName, connections, isOwner }.
  * Connection sources (each +1): page contributor, team member, holds a
@@ -172,11 +261,12 @@ export async function runGraphQuery(requestFn, query, variables) {
 export function buildReviewerCandidates({ contributors, teamMembers, assignedIssueHolders, ownerAccountId }) {
   const byId = new Map();
   const add = (node, source) => {
-    if (!node || !node.id) return;
-    const accountId = node.id.replace(/^ari:cloud:identity::user\//, '');
+    const norm = normalizeUserNode(node);
+    if (!norm) return;
+    const { accountId, displayName } = norm;
     const prev = byId.get(accountId) || {
       accountId,
-      displayName: node.displayName || accountId,
+      displayName,
       connections: 0,
       sources: new Set(),
       isOwner: accountId === ownerAccountId,

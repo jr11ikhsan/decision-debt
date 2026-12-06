@@ -11,6 +11,7 @@ const {
   nodesOf,
   runGraphQuery,
   buildReviewerCandidates,
+  normalizeUserNode,
   graphRequestFn,
   summarizeGraphCalls,
   QUERIES,
@@ -142,6 +143,114 @@ test('graphRequestFn throws loudly when requestTeamworkGraph is absent', () => {
   );
   assert.throws(() => graphRequestFn({}), /requestTeamworkGraph/);
   assert.throws(() => graphRequestFn(null), /requestTeamworkGraph/);
+});
+
+test('queries select node fields through inline fragments on the concrete type (SDL)', () => {
+  // REGRESSION (round 5): v2.4.0 selected `id displayName` directly on the
+  // edge node — but every curated-query node is a UNION, so GraphQL rejects
+  // ANY direct field selection with FieldUndefined. The live log
+  // 2026-12-07 19:06:12Z shows exactly that for BOTH contributors and
+  // teams ("Field 'id' in type 'ConfluencePageContributorsResponse' is
+  // undefined; ... 'displayName' ...", same for
+  // 'AtlassianUserInTeamsResponse'). Fragments are mandatory — the official
+  // curated-queries doc: "The node on each edge is a union, so you select
+  // the concrete type with an inline fragment. Most fields return a single
+  // member." Union memberships from the live SDL
+  // (ichanjr4.atlassian.net/gateway/api/graphql/twg/schema, crawled
+  // 2026-12-06 19:08 UTC): ConfluencePageContributorsResponse =
+  // AtlassianUser, ConfluencePageOwnersResponse = AtlassianUser,
+  // AtlassianUserInTeamsResponse = AtlassianTeam,
+  // AtlassianTeamMembersResponse = AtlassianUser,
+  // AtlassianUserAssignedJiraWorkItemsResponse = JiraWorkItem.
+  assert.match(QUERIES.pageContributors, /\.\.\. on AtlassianUser \{ id accountId name \}/);
+  assert.match(QUERIES.pageOwners, /\.\.\. on AtlassianUser \{ id accountId name \}/);
+  assert.match(QUERIES.teamMembers, /\.\.\. on AtlassianUser \{ id accountId name \}/);
+  assert.match(QUERIES.userInTeams, /\.\.\. on AtlassianTeam \{ id displayName \}/);
+  assert.match(QUERIES.userAssignedWork, /\.\.\. on JiraWorkItem \{ id key summary status \{ name \} \}/);
+  for (const [name, q] of Object.entries(QUERIES)) {
+    assert.match(q, /node \{ \.\.\. on /, `${name} must select node fields via an inline fragment`);
+    assert.doesNotMatch(q, /node \{ (id|displayName|title)/, `${name} must not select fields directly on the union node`);
+  }
+});
+
+test('queries never request a field the concrete type does not have', () => {
+  // REGRESSION (round 5): even WITH fragments, the v2.4.0 field names were
+  // wrong — AtlassianUser has NO displayName (live SDL `type AtlassianUser
+  // implements Node & User`: accountId: ID!, email, id: ID!, name) and
+  // JiraWorkItem has NO title (live SDL `type JiraWorkItem implements Node
+  // & WorkItem`: assignee, createdAt, description, dueAt, id, issueId,
+  // issueType, key, reporter, resolvedAt, startedAt, status, summary,
+  // webUrl). Fragments alone would NOT have fixed contributors/owners/
+  // members (displayName) or assigned work (title) — the field names had
+  // to change too. Only the teams query was fragment-only-fixable
+  // (AtlassianTeam DOES have id + displayName, SDL + official
+  // object-type page, both verified firsthand).
+  for (const q of [QUERIES.pageContributors, QUERIES.pageOwners, QUERIES.teamMembers]) {
+    assert.doesNotMatch(q, /displayName/);
+  }
+  assert.doesNotMatch(QUERIES.userAssignedWork, /title/);
+});
+
+test('normalizeUserNode prefers accountId and maps name to displayName', () => {
+  // Live SDL shape of an AtlassianUser node: { id: ARI, accountId, name }.
+  assert.deepEqual(
+    normalizeUserNode({ id: 'ari:cloud:identity::user/u1', accountId: 'u1', name: 'Ana' }),
+    { accountId: 'u1', displayName: 'Ana', id: 'ari:cloud:identity::user/u1' },
+  );
+  // Legacy REST-holder shape ({ id: ARI, displayName }) keeps working.
+  assert.deepEqual(
+    normalizeUserNode({ id: 'ari:cloud:identity::user/u9', displayName: 'Citra' }),
+    { accountId: 'u9', displayName: 'Citra', id: 'ari:cloud:identity::user/u9' },
+  );
+  assert.equal(normalizeUserNode(null), null);
+  assert.equal(normalizeUserNode({}), null);
+});
+
+test('buildReviewerCandidates maps SDL-shaped user nodes (accountId + name)', () => {
+  // REGRESSION (round 5): the live graph returns AtlassianUser nodes as
+  // { id: ARI, accountId, name } — v2.4.0 read node.displayName (undefined
+  // on this type) and showed the raw accountId instead of the person's
+  // name. A node whose id is not an ARI must still resolve via accountId.
+  const cands = buildReviewerCandidates({
+    contributors: [{ id: 'ari:cloud:identity::user/u1', accountId: 'u1', name: 'Ana' }],
+    teamMembers: [
+      { id: 'ari:cloud:identity::user/u1', accountId: 'u1', name: 'Ana' },
+      { id: 'some-opaque-id', accountId: 'u2', name: 'Budi' },
+    ],
+    assignedIssueHolders: [],
+    ownerAccountId: 'owner1',
+  });
+  assert.equal(cands.length, 2);
+  const ana = cands.find((c) => c.accountId === 'u1');
+  const budi = cands.find((c) => c.accountId === 'u2');
+  assert.equal(ana.displayName, 'Ana');
+  assert.equal(ana.connections, 2);
+  assert.equal(budi.displayName, 'Budi');
+  assert.equal(budi.accountId, 'u2'); // NOT 'some-opaque-id'
+});
+
+test('graph-shaped nodes flow end to end: nodesOf + buildReviewerCandidates', () => {
+  // The exact node shape the fixed queries return for page 327681-style
+  // contributors: Relay edges whose node is an AtlassianUser fragment.
+  const data = {
+    confluencePageContributors: {
+      edges: [
+        { node: { id: 'ari:cloud:identity::user/712020:aaa', accountId: '712020:aaa', name: 'Muhammad Ikhsan' } },
+        { node: { id: 'ari:cloud:identity::user/u2', accountId: 'u2', name: 'Budi' } },
+      ],
+    },
+  };
+  const nodes = nodesOf(data, 'confluencePageContributors');
+  assert.equal(nodes.length, 2);
+  const cands = buildReviewerCandidates({
+    contributors: nodes,
+    teamMembers: [],
+    assignedIssueHolders: [],
+    ownerAccountId: '712020:aaa',
+  });
+  assert.equal(cands.length, 2);
+  assert.equal(cands.find((c) => c.accountId === 'u2').displayName, 'Budi');
+  assert.equal(cands.find((c) => c.accountId === '712020:aaa').isOwner, true);
 });
 
 test('summarizeGraphCalls records EVERY query error separately (no masking)', () => {
