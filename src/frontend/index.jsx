@@ -63,6 +63,7 @@ import ForgeReconciler, {
   DynamicTable,
 } from '@forge/react';
 import { invoke, view, router } from '@forge/bridge';
+import { syncSelectedAfterRefresh } from './selection.js';
 
 const BAND_APPEARANCE = { Fresh: 'success', Aging: 'inprogress', Stale: 'moved', Critical: 'removed' };
 
@@ -171,23 +172,26 @@ function App() {
     const pageId = (ext.content && ext.content.id) || '';
     setLoading(true);
     setError('');
+    let fresh = [];
     try {
       if (type === 'jira:issuePanel' && key) {
-        setDecisions(await invoke('getIssueDecisions', { issueKey: key }));
+        fresh = await invoke('getIssueDecisions', { issueKey: key });
       } else if (type === 'confluence:macro' && pageId) {
         try {
-          setDecisions([await invoke('getDecision', { pageId: String(pageId) })]);
+          fresh = [await invoke('getDecision', { pageId: String(pageId) })];
         } catch {
-          setDecisions([]);
+          fresh = [];
         }
       } else {
-        setDecisions(await invoke('getBoard', {}));
+        fresh = await invoke('getBoard', {});
       }
+      setDecisions(fresh);
     } catch (err) {
       setError(String((err && err.message) || err));
     } finally {
       setLoading(false);
     }
+    return fresh;
   }
 
   useEffect(() => {
@@ -214,7 +218,12 @@ function App() {
       for (const d of decisions) {
         await invoke('rescoreDecision', { pageId: d.pageId });
       }
-      await load(context);
+      // v2.2.0 bug: load() refreshed the board table but `selected` kept the
+      // pre-rescore object, so the open detail view showed the stale score
+      // (21) until a full page reload while the table already showed 61.
+      // Sync the open detail with the fresh list (selection.js).
+      const fresh = await load(context);
+      if (selected) setSelected(syncSelectedAfterRefresh(selected, fresh));
     } catch (err) {
       setError(String((err && err.message) || err));
     } finally {
@@ -239,7 +248,13 @@ function App() {
     setBusy(`suggest-${decision.pageId}`);
     try {
       const res = await invoke('suggestReviewerFor', { pageId: decision.pageId, cloudId: cloudId || undefined });
-      const updated = { ...decision, suggestedReviewer: res.suggestion, graphUsed: res.graphUsed };
+      const updated = {
+        ...decision,
+        suggestedReviewer: res.suggestion,
+        graphUsed: res.graphUsed,
+        suggestionReason: res.reason || null,
+        suggestionGraphError: res.graphError || null,
+      };
       setDecisions(decisions.map((d) => (d.pageId === decision.pageId ? updated : d)));
       setSelected(updated);
     } catch (err) {
@@ -413,6 +428,7 @@ function App() {
         <Box>
           <Heading size="medium">{selected.title}</Heading>
           <Text>Score {String(selected.score)} · {selected.band} · decided {selected.decidedAt}</Text>
+          <Text>Owner {selected.ownerDisplayName || selected.ownerAccountId}</Text>
           {(selected.signals || []).length > 0 ? (
             selected.signals.map((s, i) => <Text key={i}>+{s.points} — {s.detail}</Text>)
           ) : (
@@ -427,7 +443,11 @@ function App() {
             Suggested new reviewer:{' '}
             {selected.suggestedReviewer
               ? `${selected.suggestedReviewer.displayName} (${selected.suggestedReviewer.connections} connection${selected.suggestedReviewer.connections === 1 ? '' : 's'}${selected.graphUsed === false ? ', from linked issues only — Teamwork Graph unavailable' : ' via Teamwork Graph'})`
-              : 'not computed yet'}
+              : selected.suggestionReason === 'graph-error'
+                ? `could not be computed — Teamwork Graph returned an error: ${selected.suggestionGraphError || 'unknown error'}`
+                : selected.suggestionReason === 'only-owner' || selected.suggestionReason === 'no-candidates'
+                  ? 'no other teammates found — page contributors, team members and linked-issue assignees were checked and only the decision owner appears, so there is nobody else to suggest'
+                  : 'not computed yet'}
           </Text>
           <Text>
             Rovo: ask the “Decision Debt Summarizer” agent in Rovo Chat — “What changed since decision “{selected.title}” (page {selected.pageId}) was made?” — it reads these stored signals.

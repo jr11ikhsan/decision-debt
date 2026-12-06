@@ -180,3 +180,35 @@ test('manifest still declares all 7 modules and the registered app id', () => {
   );
   assert.ok(existsSync(path.join(root, 'src/frontend/index.jsx')), 'frontend entry must exist');
 });
+
+test('issuePanel has no issue-type restriction (finding 3 guard, 7 Des 2026)', () => {
+  // GUARD, not a bug-capturing test: it PASSES on v2.2.0 too, and that is the
+  // point. The v2.2.0 finding "panel does not appear on Story issues (KAN-2)"
+  // was suspected to be a displayConditions type gate — but the manifest has
+  // NO displayConditions at all, and the official docs prove both halves:
+  // (1) display-conditions page: "Display conditions control whether a module
+  // appears in the user interface" and `issueType: Bug` restricts the panel to
+  // Bug issues only — absence of displayConditions means NO restriction;
+  // (2) jira:issuePanel page: "The jira:issuePanel module adds an issue panel
+  // to a Jira issue when a configured button is clicked" and "Only Jira
+  // administrators can see the Show for all work items and Hide from all work
+  // items options". The CLI 16.0.0 schema agrees: displayConditions is an
+  // OPTIONAL property of jira:issuePanel (not in `required`). So KAN-2 shows
+  // no panel because the button was never clicked on that issue (KAN-1/KAN-4
+  // had it clicked during earlier e2e runs) — NOT because of a type gate.
+  // Adding an issueType allow-list here would be a NARROWING (custom issue
+  // types would be excluded) and would not make the panel appear on KAN-2
+  // anyway. This test pins the no-restriction contract so a future
+  // type restriction fails loudly; the real fix for KAN-2 is procedural
+  // (click the panel button on KAN-2, or admin "Show for all work items")
+  // and is verified by the next browser e2e, not by a manifest change.
+  const manifest = read('manifest.yml');
+  const panelStart = manifest.indexOf('jira:issuePanel:');
+  const nextModule = manifest.indexOf('jira:globalPage:', panelStart);
+  assert.ok(panelStart >= 0, 'manifest.yml must declare jira:issuePanel:');
+  const panelBlock = manifest.slice(panelStart, nextModule >= 0 ? nextModule : undefined);
+  assert.ok(
+    !panelBlock.includes('issueType'),
+    'jira:issuePanel must not restrict by issue type (no displayConditions.issueType): the panel button must stay available on every issue type',
+  );
+});

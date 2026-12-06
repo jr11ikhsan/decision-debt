@@ -2,7 +2,7 @@
 // Run: node --test src/scoring.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { scoreDecision, suggestReviewer, rankDecisions, bandFor } = require('./scoring');
+const { scoreDecision, suggestReviewer, rankDecisions, bandFor, explainNoSuggestion } = require('./scoring');
 
 const NOW = '2026-12-06T00:00:00.000Z';
 const base = (over = {}) => ({
@@ -109,6 +109,40 @@ test('suggestReviewer: excludes owner, picks most connected', () => {
 test('suggestReviewer: no eligible candidates -> null', () => {
   assert.equal(suggestReviewer([{ accountId: 'o', displayName: 'O', connections: 3, isOwner: true }]), null);
   assert.equal(suggestReviewer([]), null);
+});
+
+test('explainNoSuggestion: names the real reason a suggestion is missing', () => {
+  // No candidates at all: no contributors, no team members, no assignees.
+  assert.equal(explainNoSuggestion({ candidates: [] }), 'no-candidates');
+  // Candidates exist but every one of them is the owner (excluded from pick).
+  assert.equal(
+    explainNoSuggestion({
+      candidates: [{ accountId: 'o', displayName: 'Owner', connections: 3, isOwner: true }],
+    }),
+    'only-owner',
+  );
+  // A graph error may have hidden candidates: the error is the reason.
+  assert.equal(
+    explainNoSuggestion({ candidates: [], graphError: 'requestGraph failed: HTTP 403' }),
+    'graph-error',
+  );
+  assert.equal(
+    explainNoSuggestion({
+      candidates: [{ accountId: 'o', displayName: 'Owner', connections: 3, isOwner: true }],
+      graphError: 'requestGraph failed: HTTP 403',
+    }),
+    'graph-error',
+  );
+  // An eligible candidate exists: there is nothing to explain.
+  assert.equal(
+    explainNoSuggestion({
+      candidates: [
+        { accountId: 'o', displayName: 'Owner', connections: 3, isOwner: true },
+        { accountId: 'a1', displayName: 'Ana', connections: 2, isOwner: false },
+      ],
+    }),
+    null,
+  );
 });
 
 test('rankDecisions: score desc, ties oldest first', () => {

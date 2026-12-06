@@ -37,6 +37,43 @@ export async function getUser(client, accountId) {
   return getJson(res, `getUser ${accountId}`);
 }
 
+/**
+ * Owner display label for a decision: the resolved displayName when known,
+ * otherwise the raw accountId. The board table + issue panel render this.
+ * (v2.2.0 bug: the backend never populated `ownerDisplayName`, so the board
+ * showed the raw accountId "712020:..." even though the frontend already
+ * renders `d.ownerDisplayName || d.ownerAccountId`.)
+ */
+export function ownerLabel(decision) {
+  if (!decision) return '';
+  return decision.ownerDisplayName || decision.ownerAccountId || '';
+}
+
+/**
+ * Resolve a decision owner's displayName via the Jira user endpoint
+ * (GET /rest/api/3/user?accountId=... — returns { displayName, active, ... };
+ * scope read:jira-user, declared in the manifest). Returns a NEW decision
+ * object with ownerDisplayName set; on ANY failure returns the decision
+ * unchanged (the caller keeps the raw accountId as fallback) and logs the
+ * failure — a missing name must never break scoring or the board.
+ */
+export async function resolveOwnerDisplayName(client, decision) {
+  if (!decision || decision.ownerDisplayName || !decision.ownerAccountId) return decision;
+  try {
+    const user = await getUser(client, decision.ownerAccountId);
+    const name = (user && user.displayName) || null;
+    console.log(
+      `resolveOwnerDisplayName: ${decision.ownerAccountId} -> ${name || '(no displayName returned)'}`,
+    );
+    return name ? { ...decision, ownerDisplayName: name } : decision;
+  } catch (err) {
+    console.log(
+      `resolveOwnerDisplayName: could not read owner ${decision.ownerAccountId}: ${err.message}`,
+    );
+    return decision;
+  }
+}
+
 /** One Confluence page (v2 API): id, title, status, version.createdAt, spaceId. */
 export async function getConfluencePage(client, pageId) {
   const res = await client.requestConfluence(

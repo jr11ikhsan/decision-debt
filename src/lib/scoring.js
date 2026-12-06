@@ -136,6 +136,28 @@ function suggestReviewer(candidates) {
 }
 
 /**
+ * Explain why no reviewer could be suggested. Pure: callers pass the
+ * candidate list built by buildReviewerCandidates() and the first graph
+ * error (if any). Returns null when a suggestion exists (nothing to
+ * explain), otherwise one of:
+ * - 'graph-error': a Teamwork Graph query failed AND no eligible candidate
+ *   was found — the error may have hidden candidates, so it is the reason.
+ * - 'no-candidates': no contributors, no team members, no assigned holders.
+ * - 'only-owner': candidates exist but every one of them is the owner
+ *   (excluded from the pick), so there is nobody else to suggest.
+ * The UI renders these as an honest explanation instead of a bare
+ * "not computed yet" — it never invents a reviewer.
+ */
+function explainNoSuggestion({ candidates, graphError }) {
+  const list = candidates || [];
+  const eligible = list.filter((c) => !c.isOwner);
+  if (eligible.length > 0) return null;
+  if (graphError) return 'graph-error';
+  if (list.length === 0) return 'no-candidates';
+  return 'only-owner';
+}
+
+/**
  * Rank decisions for the board: highest score first; ties -> oldest
  * decision first (the one that has been waiting longest).
  */
@@ -146,4 +168,4 @@ function rankDecisions(decisions) {
   });
 }
 
-module.exports = { POINTS, bandFor, scoreDecision, suggestReviewer, rankDecisions };
+module.exports = { POINTS, bandFor, scoreDecision, suggestReviewer, rankDecisions, explainNoSuggestion };
