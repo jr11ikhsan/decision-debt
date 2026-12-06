@@ -1,0 +1,90 @@
+modules:
+  jira:issuePanel:
+    - key: decision-debt-panel
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: Decision Debt
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:globalPage:
+    - key: decision-debt-board
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: Decision Debt
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  macro:
+    - key: decision-debt-macro
+      resource: main
+      render: native
+      resolver:
+        function: resolver
+      title: Decision Debt
+      description: Shows expiry risk for the decision on this page.
+      config: true
+  rovo:agent:
+    - key: debt-summarizer
+      name: "Decision Debt Summarizer"
+      description: Summarizes what changed since a decision was made.
+      prompt: resource:agent-resource;prompts/agent-prompt.txt
+      conversationStarters:
+        - What changed since this decision was made?
+      actions:
+        - get-decision-signals
+  action:
+    - key: get-decision-signals
+      name: Get decision signals
+      function: getDecisionSignals
+      actionVerb: GET
+      description: Returns stored expiry signals for one decision page.
+      inputs:
+        pageId:
+          title: Decision page ID
+          type: string
+          required: true
+          description: Confluence page ID of the decision.
+  scheduledTrigger:
+    - key: rescore-hourly
+      function: rescoreDecisions
+      interval: hour
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: getDecisionSignals
+      handler: index.getDecisionSignals
+    - key: rescoreDecisions
+      handler: index.rescoreDecisions
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+  - key: agent-resource
+    path: resource/agent
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-work
+    - read:jira-user
+    - read:page:confluence
+    - read:graph:page:confluence
+    - read:graph:issue:jira
+    - read:graph:issue-status:jira
+    - read:graph:issue-comment:jira
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
+    - read:graph:goal:atlassian
+    - read:graph:project:jira
+    - read:graph:project:atlassian
+    - read:graph:space:confluence
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/30645ff8-8e07-4feb-b3ff-0b40caee5819
+  compatibility:
+    confluence:
+      required: true
+    jira:
+      required: false
