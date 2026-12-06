@@ -51,7 +51,7 @@ longer true.
 **Why it matters.** A team of 20 easily carries 30+ live decisions. Review
 meetings today either re-litigate everything or review nothing. Decision Debt
 makes the review list short and ordered by evidence: in the demo, one
-reopened issue moves a decision from 27 (Fresh) to 67 (Stale) with the reason
+reopened issue moves a decision from 21 (Fresh) to 61 (Stale) with the reason
 shown, and the review takes two clicks. The audience is any team that runs
 on Jira + Confluence — which is most of Atlassian's business customers.
 
