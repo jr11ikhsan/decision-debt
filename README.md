@@ -64,13 +64,9 @@ Score is capped at 100. The scoring engine is pure logic in
 
 ## Install (for judges)
 
-> ⏳ Installation link: **pending** — the app is built and locally validated
-> (manifest passes the CLI's own schema with 0 errors; backend + frontend
-> bundle clean; 17/17 unit tests pass). The public installation link is
-> created from the developer console (`forge deploy -e production` →
-> Distribution → Sharing) once the developer site is ready (see below).
-> `forge lint` and `forge deploy` both need `forge login` (Atlassian account
-> + API token).
+> Installation link (Jira + Confluence, "Sharing with anyone", valid for
+> the latest production version — v2.0.0 deployed 6 Dec 2026):
+> https://developer.atlassian.com/console/install/cec45a53-32da-4291-a9ea-2e98e85a051f?signature=AYABeH72IVf%2FI7bZU7yG9ccC4zcAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBu16Mrmu4Xw2VVTI6%2BPBO1wAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDOIMnjVMWv%2BjdJHr3wIBEIA7hKJHDDvMzxlFNmQFv4kK1YeJv%2BwMl2qGtA3M15k1%2B2CtDpASW%2BWhX%2FmcKvliAI%2FBCTHeLSW7uDsxIbsAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgES77eXZir22kXbxcYUC1LKAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQM8yh%2FQ4FQOh7kd9fHAgEQgDsSSet%2FhPFylGUghuHHW3J28AA0hZSWXE%2FsQhT3g8Cmo4zrFz8YNyVgPQVirkAYXF0ox5th7h99w8NOAwAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAU8HDT2ctJscMdpgqpMQ8nQAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAy6GU8onT1GIFOEYSYCARCAO1SGVLRNuZ5CNeoVoHI%2Bjnrn8S31mOPsvg1jLuHTpNLkPow3cwo4RDSHKnTjCB%2BE2Qd04ED%2FWlQFBRPNAgAAAAAMAAAQAAAAAAAAAAAAAAAAABQytq700pEjUNVvSqkuAbv%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADIDlNRkousIQ8%2FTtPq5ipf%2Fvi0M%2FIV%2F9%2FlXCUpAC7FXVSm%2FJx0djOACEEU6BBBnWcbcwV6wFfQn3as0936%2FchJqJ%2BY%3D&product=confluence&product=jira
 
 1. Open the installation link and click **Install** on your Jira site
    (installing the app in **both Jira and Confluence**; the Teamwork Graph
@@ -99,7 +95,7 @@ Atlassian Cloud Developer License (or `forge install --demo-site` for a
 ## Project structure
 
 ```
-manifest.yml            # Forge manifest: modules, permissions, 14 scopes
+manifest.yml            # Forge manifest: modules, permissions, 15 scopes
 package.json            # @forge/api, @forge/bridge, @forge/react, @forge/resolver
 resource/agent/prompts/agent-prompt.txt   # Rovo agent prompt
 src/
