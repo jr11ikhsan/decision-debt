@@ -1,0 +1,1 @@
+Only after Re-score all does it jump: 21 Fresh — now 61 Stale. And here is why: issue reopened, plus 40. The 11-point age penalty was already inside the 21, and does not change. That is the whole model — no black box.

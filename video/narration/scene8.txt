@@ -1,0 +1,1 @@
+Decision Debt: decisions rot. This finds the rotten ones first. The app is live at version 2.6.0, installed on a real developer site. Built for Codegeist 2026 — Business Teams, Best Teamwork Graph Integration. Links in the description.

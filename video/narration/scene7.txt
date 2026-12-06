@@ -1,0 +1,1 @@
+And you see it where the work is. Open any linked issue — the Decision Debt button in View app actions — and the decision and its score are right there, on the issue itself.
