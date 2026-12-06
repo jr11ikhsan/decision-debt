@@ -16,6 +16,12 @@ for Jira, Confluence and Teamwork Graph: link a Confluence decision to its
 Jira issues, and the score rises the moment reality moves — an issue
 reopened, a due date pushed, the owner gone. Every point is explained.
 
+> Elevator pitch Devpost (maks 200 karakter, 180 karakter — versi padat dari
+> teks di atas, dipakai 7 Des 2026 karena kolom Devpost menolak 363 karakter):
+> "Decision Debt scores how stale your team's forgotten decisions are, so you
+> review the riskiest first. A Forge app for Jira, Confluence and Teamwork
+> Graph. Every point is explained."
+
 ## Long description (paste)
 
 **The problem.** Every team has a Confluence page that says "we decided X"
