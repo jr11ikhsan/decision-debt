@@ -21,11 +21,28 @@
 //     'default' | 'primary' | 'subtle' | 'warning' | 'danger';
 //   - `Lozenge` with children (not StatusLozenge with a `text` prop);
 //   - `DynamicTable` with head/rows (not Table/Head/Row/Cell);
-//   - Form via the `useForm` hook + `register()` + FormHeader/Section/Footer,
-//     submit via a Button type="submit" (no submitButtonText prop);
+//   - Form via FormHeader/Section/Footer + a submit Button type="submit"
+//     (no submitButtonText prop); form fields are CONTROLLED with useState
+//     — do NOT use the `useForm` hook (see the setValue lesson below).
 //   - SectionMessage appearance "information" (not "info").
 // src/frontend/api-surface.test.js pins all of this; do not reintroduce
 // the 1.x names.
+//
+// setValue LESSON (7 Des 2026, v2.1.0 crash): @forge/react 12.6.0's
+// useForm() does NOT return setValue — its return object is exactly
+// { getFieldId, register, formState, handleSubmit, getValues, trigger,
+// clearErrors } (verified in node_modules/@forge/react/out/hooks/useForm.js
+// + useForm.d.ts). v2.1.0 destructured `setValue` from it (undefined) and
+// called it in a useEffect to prefill the page ID; the effect threw
+// "setValue is not a function" right after the first paint and the Forge
+// reconciler unmounted the whole app with NO error screen — clicking
+// "Track a decision" killed the board 7/7 times in two cloud browsers.
+// The prefill is now a plain setState in a useEffect, which cannot throw.
+// Error boundaries cannot save this app either: the Forge reconciler
+// exposes no getDerivedStateFromError/componentDidCatch (verified by grep
+// over node_modules/@forge/react/out), so render/effect errors are fatal
+// by platform design — the only defense is to never throw in render or
+// effects, and to try/catch every invoke (all handlers here do that).
 
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
@@ -44,44 +61,64 @@ import ForgeReconciler, {
   Textfield,
   UserPicker,
   DynamicTable,
-  useForm,
 } from '@forge/react';
 import { invoke, view, router } from '@forge/bridge';
 
 const BAND_APPEARANCE = { Fresh: 'success', Aging: 'inprogress', Stale: 'moved', Critical: 'removed' };
 
-// The track form owns its own useForm instance so the page-ID prefill
-// (defaultPageId, set by "Use this page" / "Track this page") can be
-// applied via defaultValues on mount and via setValue on change, without
-// wiping the other fields. The owner picker is controlled via local state
-// (its onChange returns a UserPickerValue); the submit handler reads the
-// owner from that state, not from the react-hook-form data.
+// The track form is FULLY CONTROLLED with useState — no useForm (see the
+// setValue lesson in the file header). The page-ID prefill (defaultPageId,
+// set by "Use this page" / "Track this page") is a plain setState in a
+// useEffect, which cannot throw. The owner picker is controlled via local
+// state (its onChange returns a UserPickerValue with .id); the submit
+// handler reads the owner from that state.
 function TrackForm({ defaultPageId, defaultOwnerAccountId, busy, onTrack }) {
-  const { handleSubmit, register, getFieldId, setValue } = useForm({
-    defaultValues: { pageId: defaultPageId || '', decidedAt: '', issueKeys: '' },
-  });
+  const [pageId, setPageId] = useState(defaultPageId || '');
+  const [decidedAt, setDecidedAt] = useState('');
+  const [issueKeys, setIssueKeys] = useState('');
   const [ownerAccountId, setOwnerAccountId] = useState(defaultOwnerAccountId || '');
 
   useEffect(() => {
-    setValue('pageId', defaultPageId || '');
-  }, [defaultPageId, setValue]);
+    setPageId(defaultPageId || '');
+  }, [defaultPageId]);
+
+  function submit() {
+    return onTrack({ pageId, decidedAt, issueKeys }, ownerAccountId);
+  }
 
   return (
-    <Form onSubmit={handleSubmit((data) => onTrack(data, ownerAccountId))}>
+    <Form onSubmit={submit}>
       <FormHeader title="Track a decision">
         Required fields are marked with an asterisk <RequiredAsterisk />
       </FormHeader>
       <FormSection>
-        <Label labelFor={getFieldId('pageId')}>
+        <Label labelFor="track-pageId">
           Confluence page ID <RequiredAsterisk />
         </Label>
-        <Textfield {...register('pageId', { required: true })} placeholder="e.g. 123456789" />
-        <Label labelFor={getFieldId('decidedAt')}>
+        <Textfield
+          id="track-pageId"
+          value={pageId}
+          onChange={(event) => setPageId(fieldValue(event))}
+          placeholder="e.g. 123456789"
+          isRequired
+        />
+        <Label labelFor="track-decidedAt">
           Decision date (YYYY-MM-DD) <RequiredAsterisk />
         </Label>
-        <Textfield {...register('decidedAt', { required: true })} placeholder="e.g. 2026-12-01" />
-        <Label labelFor={getFieldId('issueKeys')}>Linked Jira issue keys (comma-separated)</Label>
-        <Textfield {...register('issueKeys')} placeholder="e.g. PROJ-123, PROJ-124" />
+        <Textfield
+          id="track-decidedAt"
+          value={decidedAt}
+          onChange={(event) => setDecidedAt(fieldValue(event))}
+          placeholder="e.g. 2026-12-01"
+          isRequired
+        />
+        <Label labelFor="track-issueKeys">Linked Jira issue keys (comma-separated)</Label>
+        <Textfield
+          id="track-issueKeys"
+          value={issueKeys}
+          onChange={(event) => setIssueKeys(fieldValue(event))}
+          placeholder="e.g. PROJ-123, PROJ-124"
+        />
         <UserPicker
           name="ownerAccountId"
           label="Decision owner"
@@ -99,6 +136,14 @@ function TrackForm({ defaultPageId, defaultOwnerAccountId, busy, onTrack }) {
   );
 }
 
+// Forge Textfield onChange hands an event with target.value; tolerate a
+// raw string too so the handler never throws on an unexpected shape.
+function fieldValue(event) {
+  if (event && event.target && typeof event.target.value === 'string') return event.target.value;
+  if (typeof event === 'string') return event;
+  return '';
+}
+
 function App() {
   const [context, setContext] = useState(null);
   const [decisions, setDecisions] = useState([]);
@@ -108,6 +153,7 @@ function App() {
   const [busy, setBusy] = useState('');
   const [showTrack, setShowTrack] = useState(false);
   const [searchResults, setSearchResults] = useState([]);
+  const [searchAttempted, setSearchAttempted] = useState(false);
   const [trackPageId, setTrackPageId] = useState('');
 
   const extension = (context && context.extension) || {};
@@ -210,6 +256,7 @@ function App() {
     } catch (err) {
       setError(String((err && err.message) || err));
     } finally {
+      setSearchAttempted(true);
       setBusy('');
     }
   }
@@ -295,18 +342,31 @@ function App() {
             busy={busy}
             onTrack={trackDecision}
           />
-          {searchResults.length > 0 && (
+        </Box>
+      )}
+
+      {isBoard && searchAttempted && (
+        <Box>
+          {searchResults.length > 0 ? (
             <Box>
               <Text>Pages labelled “decision” in Confluence:</Text>
               {searchResults.map((p) => (
                 <Box key={p.id}>
                   <Text>{p.title} (page {p.id})</Text>
-                  <Button appearance="subtle" onClick={() => setTrackPageId(String(p.id))}>
+                  <Button
+                    appearance="subtle"
+                    onClick={() => { setTrackPageId(String(p.id)); setShowTrack(true); }}
+                  >
                     Use this page
                   </Button>
                 </Box>
               ))}
             </Box>
+          ) : (
+            <Text>
+              No pages labelled “decision” were found. You can still track a decision by pasting
+              its Confluence page ID (for example 327681) into the form — open “Track a decision” above.
+            </Text>
           )}
         </Box>
       )}

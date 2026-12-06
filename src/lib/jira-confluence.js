@@ -46,14 +46,71 @@ export async function getConfluencePage(client, pageId) {
   return getJson(res, `getConfluencePage ${pageId}`);
 }
 
-/** Confluence pages labelled as decisions (CQL). Returns [{ id, title }]. */
-export async function searchDecisionPages(client) {
+/** One Confluence page's labels (v1 API, direct read — not search-indexed). */
+export async function getPageLabels(client, pageId) {
   const res = await client.requestConfluence(
-    route`/wiki/rest/api/content/search?cql=label%3Ddecision%20AND%20type%3Dpage&limit=25`,
+    route`/wiki/rest/api/content/${pageId}?expand=metadata.labels`,
     { headers: { Accept: 'application/json' } },
   );
-  const body = await getJson(res, 'searchDecisionPages');
-  return (body.results || []).map((p) => ({ id: String(p.id), title: p.title }));
+  const body = await getJson(res, `getPageLabels ${pageId}`);
+  const labels = (body.metadata && body.metadata.labels && body.metadata.labels.results) || [];
+  return labels.map((l) => l.name).filter(Boolean);
+}
+
+/**
+ * Confluence pages labelled as decisions (CQL). Returns [{ id, title }].
+ * Primary: CQL `label=decision AND type=page`. Fallback: the label index
+ * can lag a freshly added label, so if the primary query returns nothing,
+ * list recent pages (`type=page`) and verify each page's labels with a
+ * direct read (getPageLabels), which does not depend on the label index.
+ * A failed primary query is NOT hidden as "no results": the fallback runs
+ * once, and if it fails too the primary error is rethrown so a scope
+ * problem (e.g. missing search:confluence) surfaces as an error banner
+ * instead of an empty list. Progress is console.log'd for `forge logs`.
+ */
+export async function searchDecisionPages(client) {
+  try {
+    const res = await client.requestConfluence(
+      route`/wiki/rest/api/content/search?cql=label%3Ddecision%20AND%20type%3Dpage&limit=25`,
+      { headers: { Accept: 'application/json' } },
+    );
+    const body = await getJson(res, 'searchDecisionPages');
+    const found = (body.results || []).map((p) => ({ id: String(p.id), title: p.title }));
+    console.log(`searchDecisionPages: label CQL returned ${found.length} page(s)`);
+    if (found.length > 0) return found;
+  } catch (err) {
+    console.log(`searchDecisionPages: label CQL failed (${err.message}); trying fallback`);
+    try {
+      return await searchDecisionPagesFallback(client);
+    } catch {
+      throw err;
+    }
+  }
+  return searchDecisionPagesFallback(client);
+}
+
+async function searchDecisionPagesFallback(client) {
+  const res = await client.requestConfluence(
+    route`/wiki/rest/api/content/search?cql=type%3Dpage&limit=25`,
+    { headers: { Accept: 'application/json' } },
+  );
+  const body = await getJson(res, 'searchDecisionPages fallback');
+  const candidates = body.results || [];
+  const found = [];
+  for (const p of candidates) {
+    try {
+      const labels = await getPageLabels(client, String(p.id));
+      if (labels.includes('decision')) found.push({ id: String(p.id), title: p.title });
+    } catch (err) {
+      console.log(
+        `searchDecisionPages fallback: could not read labels for page ${p.id}: ${err.message}`,
+      );
+    }
+  }
+  console.log(
+    `searchDecisionPages: fallback checked ${candidates.length} page(s), ${found.length} labelled 'decision'`,
+  );
+  return found;
 }
 
 /**

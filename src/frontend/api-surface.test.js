@@ -114,15 +114,51 @@ test('frontend source uses only the current @forge/react API (no 1.x-only names)
     'Textfield',
     'Lozenge',
     'DynamicTable',
-    'useForm',
-    'register(',
-    'handleSubmit',
     'FormFooter',
     '<Label',
+    'value={pageId}',
+    'fieldValue(',
+    'No pages labelled',
   ]) {
     assert.ok(code.includes(snippet), `src/frontend/index.jsx must use ${snippet}`);
   }
   void importBlock;
+});
+
+test('frontend never calls useForm.setValue (v2.1.0 crash regression)', () => {
+  // v2.1.0 destructured `setValue` from useForm() and called it in a
+  // useEffect to prefill the page ID — but @forge/react 12.6.0's useForm
+  // does NOT return setValue, so the effect threw "setValue is not a
+  // function" right after the first paint and the Forge reconciler
+  // unmounted the whole app (clicking "Track a decision" killed the board
+  // 7/7 times in two cloud browsers, with no error screen). The form is
+  // now fully controlled with useState; any reintroduction of setValue
+  // (or of useForm at all) must fail this test.
+  const src = read('src/frontend/index.jsx');
+  const code = src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('//'))
+    .join('\n');
+  assert.ok(!code.includes('setValue'), 'src/frontend/index.jsx must not contain setValue');
+  assert.ok(!code.includes('useForm'), 'src/frontend/index.jsx must not use useForm');
+  assert.ok(!code.includes('register('), 'src/frontend/index.jsx must not use register()');
+  assert.ok(!code.includes('getFieldId'), 'src/frontend/index.jsx must not use getFieldId');
+  // Knowledge pin: the installed useForm's return type must not gain a
+  // setValue. If Atlassian adds it one day, this test fails on purpose so
+  // the prefill approach gets a conscious review instead of a silent
+  // reintroduction of the crash.
+  const useFormDts = read('node_modules/@forge/react/out/hooks/useForm.d.ts');
+  assert.ok(
+    !useFormDts.includes('setValue'),
+    'installed useForm() must not return setValue (see the v2.1.0 crash note above)',
+  );
+  for (const name of ['getFieldId', 'register', 'handleSubmit', 'getValues', 'trigger', 'clearErrors']) {
+    assert.ok(
+      useFormDts.includes(name),
+      `installed useForm() return type should still list ${name} (pinning the known API surface)`,
+    );
+  }
 });
 
 test('manifest still declares all 7 modules and the registered app id', () => {
