@@ -1,16 +1,31 @@
-// Decision Debt — Forge UI (UI Kit 2, @forge/react 1.1.0).
+// Decision Debt — Forge UI (UI Kit 2, @forge/react 12.6.0).
 // Three views by extension type: Jira global page (board), Jira issue panel
 // (decisions linked to this issue), Confluence macro (score for this page).
-// Context comes from `view.getContext()` (@forge/bridge) — there is no
-// useProductContext hook in @forge/react 1.1.0.
+// Context comes from `view.getContext()` (@forge/bridge 7.4.0).
 // Teamwork Graph is queried server-side (resolver, api.asUser().requestGraph);
 // this file never touches the graph. Rovo is optional: the agent is reachable
 // from Rovo Chat (see the hint in the detail view); there is no rovo.open()
-// in the installed @forge/bridge 4.5.3, so the UI does not fake a button.
-// No Forge LLM is used anywhere. All components/props below were verified
-// against the installed @forge/react types (Button takes `text`, not
-// children; Table uses Head/Row/Cell; fields are uncontrolled and read
-// from formData; StatusLozenge takes `text`).
+// in @forge/bridge, so the UI does not fake a button.
+// No Forge LLM is used anywhere.
+//
+// API-DRIFT WARNING (Dec 2026): this file MUST use the current @forge/react
+// API. An earlier version was written against @forge/react 1.1.0, whose API
+// (TextField with capital F, Button with a `text` prop, StatusLozenge,
+// Table/Head/Row/Cell, Form submitButtonText, SectionMessage "info")
+// does NOT match what the live Forge platform renders: the track form
+// crashed with "encountered unknown component TextField" and every Button
+// rendered without a label, so no decision could ever be tracked. The
+// current API (verified against @forge/react 12.6.0 + the live docs):
+//   - `Textfield` (lowercase f), label via a separate <Label> element;
+//   - Button label is children, `isDisabled` (not `disabled`), appearances
+//     'default' | 'primary' | 'subtle' | 'warning' | 'danger';
+//   - `Lozenge` with children (not StatusLozenge with a `text` prop);
+//   - `DynamicTable` with head/rows (not Table/Head/Row/Cell);
+//   - Form via the `useForm` hook + `register()` + FormHeader/Section/Footer,
+//     submit via a Button type="submit" (no submitButtonText prop);
+//   - SectionMessage appearance "information" (not "info").
+// src/frontend/api-surface.test.js pins all of this; do not reintroduce
+// the 1.x names.
 
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
@@ -19,18 +34,70 @@ import ForgeReconciler, {
   Button,
   Box,
   SectionMessage,
-  Table,
-  Head,
-  Row,
-  Cell,
-  StatusLozenge,
+  Lozenge,
   Form,
-  TextField,
+  FormHeader,
+  FormSection,
+  FormFooter,
+  Label,
+  RequiredAsterisk,
+  Textfield,
   UserPicker,
+  DynamicTable,
+  useForm,
 } from '@forge/react';
 import { invoke, view, router } from '@forge/bridge';
 
 const BAND_APPEARANCE = { Fresh: 'success', Aging: 'inprogress', Stale: 'moved', Critical: 'removed' };
+
+// The track form owns its own useForm instance so the page-ID prefill
+// (defaultPageId, set by "Use this page" / "Track this page") can be
+// applied via defaultValues on mount and via setValue on change, without
+// wiping the other fields. The owner picker is controlled via local state
+// (its onChange returns a UserPickerValue); the submit handler reads the
+// owner from that state, not from the react-hook-form data.
+function TrackForm({ defaultPageId, defaultOwnerAccountId, busy, onTrack }) {
+  const { handleSubmit, register, getFieldId, setValue } = useForm({
+    defaultValues: { pageId: defaultPageId || '', decidedAt: '', issueKeys: '' },
+  });
+  const [ownerAccountId, setOwnerAccountId] = useState(defaultOwnerAccountId || '');
+
+  useEffect(() => {
+    setValue('pageId', defaultPageId || '');
+  }, [defaultPageId, setValue]);
+
+  return (
+    <Form onSubmit={handleSubmit((data) => onTrack(data, ownerAccountId))}>
+      <FormHeader title="Track a decision">
+        Required fields are marked with an asterisk <RequiredAsterisk />
+      </FormHeader>
+      <FormSection>
+        <Label labelFor={getFieldId('pageId')}>
+          Confluence page ID <RequiredAsterisk />
+        </Label>
+        <Textfield {...register('pageId', { required: true })} placeholder="e.g. 123456789" />
+        <Label labelFor={getFieldId('decidedAt')}>
+          Decision date (YYYY-MM-DD) <RequiredAsterisk />
+        </Label>
+        <Textfield {...register('decidedAt', { required: true })} placeholder="e.g. 2026-12-01" />
+        <Label labelFor={getFieldId('issueKeys')}>Linked Jira issue keys (comma-separated)</Label>
+        <Textfield {...register('issueKeys')} placeholder="e.g. PROJ-123, PROJ-124" />
+        <UserPicker
+          name="ownerAccountId"
+          label="Decision owner"
+          defaultValue={defaultOwnerAccountId || undefined}
+          isRequired
+          onChange={(user) => setOwnerAccountId((user && user.id) || defaultOwnerAccountId || '')}
+        />
+      </FormSection>
+      <FormFooter>
+        <Button appearance="primary" type="submit" isDisabled={busy === 'track'}>
+          {busy === 'track' ? 'Tracking…' : 'Track decision'}
+        </Button>
+      </FormFooter>
+    </Form>
+  );
+}
 
 function App() {
   const [context, setContext] = useState(null);
@@ -147,12 +214,11 @@ function App() {
     }
   }
 
-  async function trackDecision(formData) {
-    const pageId = String(formData.pageId || trackPageId || '').trim();
-    const decidedAt = String(formData.decidedAt || '').trim();
-    const ownerRaw = formData.ownerAccountId;
-    const owner = typeof ownerRaw === 'string' ? ownerRaw.trim() : (ownerRaw && (ownerRaw.id || ownerRaw.accountId)) || accountId;
-    const issueKeys = String(formData.issueKeys || '')
+  async function trackDecision(formData, ownerAccountId) {
+    const pageId = String((formData && formData.pageId) || '').trim();
+    const decidedAt = String((formData && formData.decidedAt) || '').trim();
+    const owner = String(ownerAccountId || '').trim() || accountId;
+    const issueKeys = String((formData && formData.issueKeys) || '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
@@ -189,7 +255,7 @@ function App() {
         </SectionMessage>
       )}
       {decisions.length === 0 && (
-        <SectionMessage title="No decisions tracked yet" appearance="info">
+        <SectionMessage title="No decisions tracked yet" appearance="information">
           <Text>
             Track a Confluence decision page (label it “decision” in Confluence) and link its Jira issues.
             Decision Debt scores it whenever a supporting issue is reopened, a due date slips, a priority rises,
@@ -200,42 +266,44 @@ function App() {
 
       {isBoard && (
         <Box>
-          <Button text={showTrack ? 'Hide track form' : 'Track a decision'} appearance="primary" onClick={() => setShowTrack(!showTrack)} />
-          <Button text={busy === 'find' ? 'Searching…' : 'Find decision pages'} appearance="default" onClick={findDecisionPages} disabled={busy === 'find'} />
-          <Button text={busy === 'refresh' ? 'Re-scoring…' : 'Re-score all'} appearance="default" onClick={refreshAll} disabled={busy === 'refresh'} />
+          <Button appearance="primary" onClick={() => setShowTrack(!showTrack)}>
+            {showTrack ? 'Hide track form' : 'Track a decision'}
+          </Button>
+          <Button appearance="default" onClick={findDecisionPages} isDisabled={busy === 'find'}>
+            {busy === 'find' ? 'Searching…' : 'Find decision pages'}
+          </Button>
+          <Button appearance="default" onClick={refreshAll} isDisabled={busy === 'refresh'}>
+            {busy === 'refresh' ? 'Re-scoring…' : 'Re-score all'}
+          </Button>
         </Box>
       )}
 
       {isMacro && decisions.length === 0 && (
         <Button
-          text="Track this page as a decision"
           appearance="primary"
           onClick={() => { setTrackPageId(String(macroPageId)); setShowTrack(true); }}
-        />
+        >
+          Track this page as a decision
+        </Button>
       )}
 
       {showTrack && (isBoard || isMacro) && (
         <Box>
-          <Form onSubmit={trackDecision} submitButtonText={busy === 'track' ? 'Tracking…' : 'Track decision'} submitButtonAppearance="primary">
-            <TextField
-              key={trackPageId}
-              name="pageId"
-              label="Confluence page ID"
-              placeholder="e.g. 123456789"
-              defaultValue={trackPageId}
-              isRequired
-            />
-            <TextField name="decidedAt" label="Decision date (YYYY-MM-DD)" placeholder="e.g. 2026-12-01" isRequired />
-            <TextField name="issueKeys" label="Linked Jira issue keys (comma-separated)" placeholder="e.g. PROJ-123, PROJ-124" />
-            <UserPicker name="ownerAccountId" label="Decision owner" defaultValue={accountId} isRequired />
-          </Form>
+          <TrackForm
+            defaultPageId={trackPageId}
+            defaultOwnerAccountId={accountId}
+            busy={busy}
+            onTrack={trackDecision}
+          />
           {searchResults.length > 0 && (
             <Box>
               <Text>Pages labelled “decision” in Confluence:</Text>
               {searchResults.map((p) => (
                 <Box key={p.id}>
                   <Text>{p.title} (page {p.id})</Text>
-                  <Button text="Use this page" appearance="subtle" onClick={() => setTrackPageId(String(p.id))} />
+                  <Button appearance="subtle" onClick={() => setTrackPageId(String(p.id))}>
+                    Use this page
+                  </Button>
                 </Box>
               ))}
             </Box>
@@ -244,29 +312,41 @@ function App() {
       )}
 
       {decisions.length > 0 && (
-        <Table>
-          <Head>
-            <Row>
-              <Cell><Text>Decision</Text></Cell>
-              <Cell><Text>Score</Text></Cell>
-              <Cell><Text>Band</Text></Cell>
-              <Cell><Text>Owner</Text></Cell>
-              <Cell><Text>Last scored</Text></Cell>
-            </Row>
-          </Head>
-          {decisions.map((d) => (
-            <Row key={d.pageId}>
-              <Cell>
-                <Button text={d.title} appearance="subtle-link" onClick={() => setSelected(d)} />
-                <Text>Page {d.pageId} · {(d.linkedIssues || []).length} linked issue(s)</Text>
-              </Cell>
-              <Cell><Text>{String(d.score)}</Text></Cell>
-              <Cell><StatusLozenge appearance={BAND_APPEARANCE[d.band] || 'default'} text={d.band} /></Cell>
-              <Cell><Text>{d.ownerDisplayName || d.ownerAccountId}</Text></Cell>
-              <Cell><Text>{d.lastScoredAt ? d.lastScoredAt.slice(0, 10) : '—'}</Text></Cell>
-            </Row>
-          ))}
-        </Table>
+        <DynamicTable
+          caption="Tracked decisions"
+          head={{
+            cells: [
+              { key: 'decision', content: 'Decision' },
+              { key: 'score', content: 'Score' },
+              { key: 'band', content: 'Band' },
+              { key: 'owner', content: 'Owner' },
+              { key: 'scored', content: 'Last scored' },
+            ],
+          }}
+          rows={decisions.map((d) => ({
+            key: d.pageId,
+            cells: [
+              {
+                key: 'decision',
+                content: (
+                  <Box>
+                    <Button appearance="subtle" onClick={() => setSelected(d)}>{d.title}</Button>
+                    <Text>Page {d.pageId} · {(d.linkedIssues || []).length} linked issue(s)</Text>
+                  </Box>
+                ),
+              },
+              { key: 'score', content: String(d.score) },
+              {
+                key: 'band',
+                content: (
+                  <Lozenge appearance={BAND_APPEARANCE[d.band] || 'default'}>{d.band}</Lozenge>
+                ),
+              },
+              { key: 'owner', content: d.ownerDisplayName || d.ownerAccountId },
+              { key: 'scored', content: d.lastScoredAt ? d.lastScoredAt.slice(0, 10) : '—' },
+            ],
+          }))}
+        />
       )}
 
       {selected && (
@@ -294,20 +374,24 @@ function App() {
           </Text>
           <Box>
             {pageUrl(selected) && (
-              <Button text="Open in Confluence" appearance="default" onClick={() => router.open(pageUrl(selected))} />
+              <Button appearance="default" onClick={() => router.open(pageUrl(selected))}>
+                Open in Confluence
+              </Button>
             )}
             <Button
-              text={busy === `suggest-${selected.pageId}` ? 'Finding reviewer…' : 'Suggest reviewer (Teamwork Graph)'}
               appearance="default"
               onClick={() => suggestReviewer(selected)}
-              disabled={busy === `suggest-${selected.pageId}`}
-            />
+              isDisabled={busy === `suggest-${selected.pageId}`}
+            >
+              {busy === `suggest-${selected.pageId}` ? 'Finding reviewer…' : 'Suggest reviewer (Teamwork Graph)'}
+            </Button>
             <Button
-              text={busy === `review-${selected.pageId}` ? 'Recording…' : 'Mark reviewed'}
               appearance="primary"
               onClick={() => markReviewed(selected)}
-              disabled={busy === `review-${selected.pageId}`}
-            />
+              isDisabled={busy === `review-${selected.pageId}`}
+            >
+              {busy === `review-${selected.pageId}` ? 'Recording…' : 'Mark reviewed'}
+            </Button>
           </Box>
         </Box>
       )}
