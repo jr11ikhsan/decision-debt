@@ -82,7 +82,7 @@ app:
     name: nodejs24.x
     memoryMB: 256
     architecture: arm64
-  id: ari:cloud:ecosystem::app/30645ff8-8e07-4feb-b3ff-0b40caee5819
+  id: ari:cloud:ecosystem::app/cec45a53-32da-4291-a9ea-2e98e85a051f
   compatibility:
     confluence:
       required: true

@@ -77,7 +77,7 @@ label).
 - No fake data in the demo: every score comes from real issue/page states.
 
 ## Tech notes (CONFIRMED 6 Dec 2026 — Forge research + installed-package audit)
-- Forge runtime **nodejs24.x**, 256 MB, arm64; app id `30645ff8-8e07-4feb-b3ff-0b40caee5819`;
+- Forge runtime **nodejs24.x**, 256 MB, arm64; app id `cec45a53-32da-4291-a9ea-2e98e85a051f` (didaftarkan 6 Des 2026 23:38 WIB via `forge create` ke Developer Space "Decision Debt" e94ea4a2-3e63-4330-906d-87756f48e4d7; UUID lama 30645ff8-… tidak pernah terdaftar dan sudah diganti);
   Forge CLI 16.0.0; @forge/api 4.3.0, @forge/bridge 4.5.3, @forge/react 1.1.0, @forge/resolver 1.8.0.
 - UI Kit 2 (`@forge/react`): panel (`jira:issuePanel`) + board (`jira:globalPage`) + macro.
   Context via `view.getContext()` (@forge/bridge) — there is NO `useProductContext` hook in
