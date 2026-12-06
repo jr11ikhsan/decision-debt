@@ -15,6 +15,7 @@ const {
   graphRequestFn,
   summarizeGraphCalls,
   QUERIES,
+  OPERATION_NAMES,
 } = require('./teamwork-graph');
 
 test('pageAri builds the Confluence page ARI', () => {
@@ -285,4 +286,98 @@ test('summarizeGraphCalls records EVERY query error separately (no masking)', ()
   assert.equal(okSummary.graphUsed, true);
   assert.equal(okSummary.graphError, null);
   assert.match(okSummary.errorsFragment, /contributorsError=none teamsError=none membersError=not attempted/);
+});
+
+test('every Teamwork Graph operation name matches the [company]_[operation] shape (round 6)', () => {
+  // REGRESSION (round 6): after the round-5 fragment fix the queries
+  // PASSED schema validation, but the TWG gateway rejected them as
+  // anonymous — live error, forge logs 2026-12-06T19:15:25Z, page 327681:
+  // "You must set an operation name of the shape `[company]_[operation]`
+  // with company >= 3 chars and operation >= 4 chars and max length 100"
+  // — on BOTH contributors and teams (members not attempted). The v2.5.0
+  // documents WERE named (`query PageContributors`, ...) but those names
+  // do not match the shape (no company_operation underscore). The official
+  // docs name operations exactly this way: curated-queries examples
+  // `query companyName_assignedWork(...)` /
+  // `query companyName_recentWork(...)`, tutorial example
+  // `query companyName_userTeams(...)`. This test pins the shape so the
+  // gateway can never reject us as anonymous again.
+  for (const [key, name] of Object.entries(OPERATION_NAMES)) {
+    assert.equal(typeof name, 'string', `${key} must have an operation name`);
+    assert.ok(name.length <= 100, `${key}: operation name must be <= 100 chars`);
+    const underscore = name.indexOf('_');
+    assert.ok(underscore >= 3, `${key}: company part must be >= 3 chars, got ${name}`);
+    const company = name.slice(0, underscore);
+    const operation = name.slice(underscore + 1);
+    assert.ok(company.length >= 3, `${key}: company part too short in ${name}`);
+    assert.ok(operation.length >= 4, `${key}: operation part must be >= 4 chars in ${name}`);
+    assert.ok(/^[A-Za-z][A-Za-z0-9]*$/.test(company), `${key}: company must start with a letter in ${name}`);
+    assert.ok(/^[A-Za-z][A-Za-z0-9]*$/.test(operation), `${key}: operation must be alphanumeric in ${name}`);
+  }
+  // All five queries (including the two the resolver does not call yet —
+  // pageOwners, userAssignedWork) must be covered, for consistency.
+  assert.deepEqual(Object.keys(OPERATION_NAMES).sort(), Object.keys(QUERIES).sort());
+});
+
+test('operation name passed to the server equals the operation declared in the document (round 6)', () => {
+  // A mismatch would make the gateway reject the operation as unknown —
+  // the name in the `operationName` request field and the `query <Name>`
+  // in the document must be the SAME string. Extract the declared name
+  // from each document and compare it with OPERATION_NAMES.
+  for (const [key, doc] of Object.entries(QUERIES)) {
+    const m = doc.match(/query\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/);
+    assert.ok(m, `${key}: document must declare a named operation`);
+    assert.equal(m[1], OPERATION_NAMES[key], `${key}: declared operation must equal OPERATION_NAMES`);
+    // The old v2.5.0 bare names (no underscore) must be gone.
+    assert.ok(m[1].includes('_'), `${key}: declared operation must contain the company_operation underscore`);
+  }
+});
+
+test('runGraphQuery forwards operationName as the 3rd argument (round 6)', async () => {
+  // The installed @forge/api 6.4.3 signature is
+  // requestTeamworkGraph(query, variables?, operationName?, ...) and its
+  // wrapper puts `operationName` into the POST body only when truthy
+  // (out/api/fetch.js:151-158). runGraphQuery must forward the name it is
+  // given — otherwise the gateway sees an anonymous operation and rejects
+  // it (live error 2026-12-06T19:15:25Z).
+  const seen = [];
+  const stub = async (...args) => {
+    seen.push(args);
+    return { data: { confluencePageContributors: { edges: [] } } };
+  };
+  const res = await runGraphQuery(stub, QUERIES.pageContributors, { id: 'x', first: 25 }, 'decisiondebt_pageContributors');
+  assert.equal(res.ok, true);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0][0], QUERIES.pageContributors);
+  assert.deepEqual(seen[0][1], { id: 'x', first: 25 });
+  assert.equal(seen[0][2], 'decisiondebt_pageContributors');
+  // Without a name the caller still works (undefined flows through — the
+  // @forge/api wrapper omits it from the body). No throw, no crash.
+  const seen2 = [];
+  const stub2 = async (...args) => {
+    seen2.push(args);
+    return { data: {} };
+  };
+  const res2 = await runGraphQuery(stub2, QUERIES.pageContributors, { id: 'x' });
+  assert.equal(res2.ok, true);
+  assert.equal(seen2[0][2], undefined);
+});
+
+test('graphRequestFn forwards operationName to requestTeamworkGraph (round 6)', async () => {
+  // graphRequestFn is the only path from the resolver to the client: it
+  // must pass the operation name through as the 3rd argument, or the
+  // rename in the documents would never reach the server.
+  const calls = [];
+  const client = {
+    requestTeamworkGraph: async (q, v, opName) => {
+      calls.push([q, v, opName]);
+      return { data: { echo: 'ok' } };
+    },
+  };
+  const fn = graphRequestFn(client);
+  await fn(QUERIES.userInTeams, { userId: 'u1', first: 25 }, 'decisiondebt_userInTeams');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], QUERIES.userInTeams);
+  assert.deepEqual(calls[0][1], { userId: 'u1', first: 25 });
+  assert.equal(calls[0][2], 'decisiondebt_userInTeams');
 });

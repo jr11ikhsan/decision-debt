@@ -98,6 +98,44 @@ export function userAri(accountId) {
 // JiraWorkItem: id + key + summary + status.name). The fix is fragments +
 // the real field names — nothing guessed, nothing removed.
 
+// OPERATION-NAME WARNING (round 6, 7 Des 2026) — every Teamwork Graph
+// operation MUST carry an operation name of the shape
+// `[company]_[operation]` (company >= 3 chars, operation >= 4 chars, max
+// length 100). Live proof (forge logs 2026-12-06T19:15:25Z, page 327681):
+// after the round-5 fragment fix the queries PASSED schema validation, but
+// the endpoint rejected them as ANONYMOUS:
+//   "You must set an operation name of the shape `[company]_[operation]`
+//   with company >= 3 chars and operation >= 4 chars and max length 100"
+// — on BOTH contributors and teams (members not attempted). The v2.5.0
+// documents WERE named (`query PageContributors`, ...) but those names do
+// not match the shape (no company_operation underscore), so the gateway
+// refused them. The official docs name operations exactly this way:
+// curated-queries examples `query companyName_assignedWork(...)` and
+// `query companyName_recentWork(...)`; tutorial "Call the Teamwork Graph
+// API" example `query companyName_userTeams(...)`.
+// HOW the name reaches the server — TWO mechanisms, and the fix uses
+// BOTH (the live error does not distinguish them, so neither is guessed):
+// (a) the name declared in the document (`query <Name> { ... }`) — the
+// tutorial's backend example passes `null` as operationName and relies on
+// the document name; (b) the explicit `operationName` JSON field — the
+// installed @forge/api 6.4.3 signature is
+//   requestTeamworkGraph: (query, variables?, operationName?, extensions?,
+//     headers?) => Promise<APIResponse>
+// and out/api/fetch.js:151-158 forwards it into the POST body only when
+// truthy (`...(operationName ? { operationName } : {})`). runGraphQuery
+// takes the name as its 4th argument and graphRequestFn forwards it as
+// the 3rd argument to requestTeamworkGraph. The name passed MUST equal
+// the name declared in the document (a mismatch would make the server
+// reject the operation as unknown) — the tests pin that consistency.
+// Company is "decisiondebt" (12 chars) for every query here.
+export const OPERATION_NAMES = {
+  pageContributors: 'decisiondebt_pageContributors',
+  pageOwners: 'decisiondebt_pageOwners',
+  userInTeams: 'decisiondebt_userInTeams',
+  teamMembers: 'decisiondebt_teamMembers',
+  userAssignedWork: 'decisiondebt_userAssignedWork',
+};
+
 // Inline fragments on the concrete node type — REQUIRED, see the schema
 // warning above. Field names are exactly the ones the live SDL gives each
 // type: AtlassianUser → id + accountId + name (NO displayName);
@@ -108,31 +146,31 @@ const TEAM_FRAGMENT = '... on AtlassianTeam { id displayName }';
 const WORK_ITEM_FRAGMENT = '... on JiraWorkItem { id key summary status { name } }';
 
 export const QUERIES = {
-  pageContributors: `query PageContributors($id: ID!, $first: Int) {
+  pageContributors: `query decisiondebt_pageContributors($id: ID!, $first: Int) {
     confluencePageContributors(id: $id, first: $first) {
       edges { node { ${USER_FRAGMENT} } }
       pageInfo { hasNextPage endCursor }
     }
   }`,
-  pageOwners: `query PageOwners($id: ID!, $first: Int) {
+  pageOwners: `query decisiondebt_pageOwners($id: ID!, $first: Int) {
     confluencePageOwners(id: $id, first: $first) {
       edges { node { ${USER_FRAGMENT} } }
       pageInfo { hasNextPage endCursor }
     }
   }`,
-  userInTeams: `query UserInTeams($userId: ID!, $first: Int) {
+  userInTeams: `query decisiondebt_userInTeams($userId: ID!, $first: Int) {
     atlassianUserInTeams(userId: $userId, first: $first) {
       edges { node { ${TEAM_FRAGMENT} } }
       pageInfo { hasNextPage endCursor }
     }
   }`,
-  teamMembers: `query TeamMembers($teamAri: ID!, $first: Int) {
+  teamMembers: `query decisiondebt_teamMembers($teamAri: ID!, $first: Int) {
     atlassianTeamMembers(teamAri: $teamAri, first: $first) {
       edges { node { ${USER_FRAGMENT} } }
       pageInfo { hasNextPage endCursor }
     }
   }`,
-  userAssignedWork: `query UserAssignedWork($userId: ID!, $first: Int) {
+  userAssignedWork: `query decisiondebt_userAssignedWork($userId: ID!, $first: Int) {
     atlassianUserAssignedJiraWorkItems(userId: $userId, first: $first) {
       edges { node { ${WORK_ITEM_FRAGMENT} } }
       pageInfo { hasNextPage endCursor }
@@ -161,7 +199,15 @@ export function nodesOf(data, field) {
  */
 export function graphRequestFn(client) {
   if (client && typeof client.requestTeamworkGraph === 'function') {
-    return (query, variables) => client.requestTeamworkGraph(query, variables);
+    // Forward operationName as the 3rd argument (round 6): the installed
+    // @forge/api 6.4.3 signature is
+    //   requestTeamworkGraph(query, variables?, operationName?, ...)
+    // and its wrapper puts `operationName` into the POST body only when
+    // truthy. The TWG gateway requires the name (live error
+    // 2026-12-06T19:15:25Z); the name MUST equal the operation declared in
+    // the query document (see OPERATION_NAMES).
+    return (query, variables, operationName) =>
+      client.requestTeamworkGraph(query, variables, operationName);
   }
   throw new Error(
     'Teamwork Graph needs api.asUser().requestTeamworkGraph (added in @forge/api 6.x); ' +
@@ -212,10 +258,16 @@ export function summarizeGraphCalls({ contributors, teams, members }) {
  * `api.asUser().requestTeamworkGraph` (backend, @forge/api >= 6), which returns an
  * APIResponse with a .json() method; tests inject a stub returning parsed
  * JSON. Returns { ok, data, error } — never throws for a graph failure.
+ * `operationName` (round 6) is forwarded as the caller's 3rd argument: the
+ * TWG gateway requires an operation name of shape `[company]_[operation]`
+ * (live error 2026-12-06T19:15:25Z) and it must equal the operation
+ * declared in `query` (see OPERATION_NAMES). Omitting it reproduces the
+ * live error — the gateway does not infer the name from the document when
+ * the document name does not match the shape.
  */
-export async function runGraphQuery(requestFn, query, variables) {
+export async function runGraphQuery(requestFn, query, variables, operationName) {
   try {
-    const res = await requestFn(query, variables);
+    const res = await requestFn(query, variables, operationName);
     const body = res && typeof res.json === 'function' ? await res.json() : res;
     const data = (body && body.data) || body || {};
     if (data.errors && data.errors.length > 0) {

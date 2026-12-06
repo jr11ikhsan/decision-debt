@@ -13,6 +13,7 @@ import api, { storage, startsWith } from '@forge/api';
 import { scoreDecision, suggestReviewer, rankDecisions, explainNoSuggestion } from './lib/scoring';
 import {
   QUERIES,
+  OPERATION_NAMES,
   nodesOf,
   runGraphQuery,
   graphRequestFn,
@@ -268,6 +269,7 @@ resolver.define('suggestReviewerFor', async ({ payload }) => {
         requestGraph,
         QUERIES.pageContributors,
         { id: pageAri(cloudId, pageId), first: 25 },
+        OPERATION_NAMES.pageContributors,
       );
       if (contrib.ok) {
         graph.contributors = nodesOf(contrib.data, 'confluencePageContributors');
@@ -279,6 +281,7 @@ resolver.define('suggestReviewerFor', async ({ payload }) => {
         requestGraph,
         QUERIES.userInTeams,
         { userId: userAri(decision.ownerAccountId), first: 25 },
+        OPERATION_NAMES.userInTeams,
       );
       const teamNodes = teams.ok ? nodesOf(teams.data, 'atlassianUserInTeams') : [];
       if (teams.ok) {
@@ -291,6 +294,7 @@ resolver.define('suggestReviewerFor', async ({ payload }) => {
           requestGraph,
           QUERIES.teamMembers,
           { teamAri: teamNodes[0].id, first: 25 },
+          OPERATION_NAMES.teamMembers,
         );
         if (members.ok) {
           graph.teamMembers = nodesOf(members.data, 'atlassianTeamMembers');
